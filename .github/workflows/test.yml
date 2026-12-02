@@ -1,0 +1,80 @@
+name: Verify
+
+run-name: "Verify — ${{ github.sha }}"
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  test-python:
+    name: Python Tests (microvm)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install uv
+        run: pip install uv
+
+      - name: Install dependencies from lockfile
+        working-directory: src/microvm
+        run: uv sync --frozen --extra test
+
+      - name: Run tests
+        working-directory: src/microvm
+        run: uv run python -m pytest tests/ -v
+
+  typecheck-typescript:
+    name: TypeScript Type Check (infra + src)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: src/infra/package-lock.json
+
+      - name: Install CDK dependencies (includes esbuild for NodejsFunction)
+        working-directory: src/infra
+        run: npm ci
+
+      - name: Install session-manager dependencies
+        working-directory: src/lambdas/session-manager
+        run: npm install
+
+      - name: Install lifecycle-handler dependencies
+        working-directory: src/lambdas/lifecycle-handler
+        run: npm install
+
+      - name: TypeScript compile check — CDK (infra/)
+        working-directory: src/infra
+        run: npx tsc --noEmit
+
+      - name: TypeScript compile check — Lambda handlers
+        # NodejsFunction bundles at deploy time; tsc --noEmit checks types only.
+        # Paths are relative to src/infra (../lambdas/...), not the repo root.
+        working-directory: src/infra
+        run: |
+          npx tsc \
+            --noEmit \
+            --target ES2020 \
+            --module commonjs \
+            --strict \
+            --esModuleInterop \
+            --resolveJsonModule \
+            --skipLibCheck \
+            ../lambdas/session-manager/handler.ts \
+            ../lambdas/session-manager/microvm-client.ts \
+            ../lambdas/lifecycle-handler/handler.ts

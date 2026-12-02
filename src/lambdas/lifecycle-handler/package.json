@@ -1,0 +1,10 @@
+{
+  "name": "lifecycle-handler",
+  "version": "0.1.0",
+  "private": true,
+  "dependencies": {},
+  "devDependencies": {
+    "@aws-sdk/client-dynamodb": "^3.0.0",
+    "esbuild": "^0.28.0"
+  }
+}

@@ -1,0 +1,78 @@
+name: Deploy
+
+run-name: "Deploy to AWS — ${{ github.sha }}"
+
+on:
+  # Manual trigger only — run from GitHub Actions UI when you want to deploy.
+  # This prevents unintended CDK deploys on every commit push and avoids
+  # CI failures for forks that haven't configured DEPLOY_ROLE_ARN yet.
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: CDK Deploy
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: read
+      id-token: write   # required for OIDC token exchange
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          # OIDC — no long-term access keys stored as GitHub secrets.
+          #
+          # Required one-time setup in your AWS account:
+          #   1. Create OIDC identity provider: token.actions.githubusercontent.com
+          #      Audience: sts.amazonaws.com
+          #   2. Create IAM role with trust policy:
+          #        "token.actions.githubusercontent.com:sub":
+          #          "repo:Darshitpandya/lambda-microvms-multi-tenant-agents:ref:refs/heads/main"
+          #   3. Attach AdministratorAccess or a scoped deploy policy
+          #   4. Add role ARN as GitHub secret: DEPLOY_ROLE_ARN
+          #      (Settings → Secrets and variables → Actions → New repository secret)
+          #
+          # See: https://docs.github.com/en/actions/security-for-github-actions/security-hardening-your-deployments/configuring-openid-connect-in-amazon-web-services
+          role-to-assume: ${{ secrets.DEPLOY_ROLE_ARN }}
+          aws-region: us-west-2
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: src/infra/package-lock.json
+
+      - name: Install CDK dependencies
+        working-directory: src/infra
+        run: npm ci
+
+      - name: Install session-manager dependencies
+        working-directory: src/lambdas/session-manager
+        run: npm install
+
+      - name: Install lifecycle-handler dependencies
+        working-directory: src/lambdas/lifecycle-handler
+        run: npm install
+
+      - name: CDK Deploy — platform stacks
+        # MicrovmImageStack excluded: must be deployed manually after
+        # Slide 3 hook screenshot is captured (one-time evidence window).
+        working-directory: src/infra
+        run: |
+          export CDK_DEPLOY_ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+          export CDK_DEPLOY_REGION=us-west-2
+          echo "Deploying to account: $CDK_DEPLOY_ACCOUNT in $CDK_DEPLOY_REGION"
+          npx cdk deploy \
+            StorageStack \
+            GatewayStack \
+            AgentCoreStack \
+            LifecycleStack \
+            ObservabilityStack \
+            --require-approval never
+          # Note: --outputs-file intentionally omitted.
+          # stack-outputs.json is gitignored (contains account IDs).
+          # Run ./up.sh locally to generate it for demo scripts.
